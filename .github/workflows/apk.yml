@@ -8,19 +8,30 @@ jobs:
     container: barichello/godot-ci:3.5.2
     steps:
       - uses: actions/checkout@v4
-      - name: Unpack the game
-        run: unzip -q -o ramadan-war.zip
-      - name: Set up Godot
+      - name: Build
         run: |
-          mkdir -p ~/.config ~/.local/share
-          cp -a /root/.config/godot ~/.config/
+          set +e
+          unzip -q -o ramadan-war.zip
+          mkdir -p ~/.config/godot ~/.local/share build
+          cp -a /root/.config/godot/. ~/.config/godot/
           cp -a /root/.local/share/godot ~/.local/share/
-      - name: Export
-        run: |
-          mkdir -p build
+          S=~/.config/godot/editor_settings-3.tres
+          [ -f $S ] || printf '[gd_resource type="EditorSettings" format=2]\n[resource]\n' > $S
+          KEY=$PWD/build/debug.keystore
+          keytool -keyalg RSA -genkeypair -alias androiddebugkey -keypass android -keystore $KEY -storepass android -dname "CN=Android Debug,O=Android,C=US" -validity 9999
+          sed -i '/^export\/android\/\(android_sdk_path\|debug_keystore\)/d' $S
+          echo "export/android/android_sdk_path = \"${ANDROID_HOME:-/usr/lib/android-sdk}\"" >> $S
+          echo "export/android/debug_keystore = \"$KEY\"" >> $S
+          echo 'export/android/debug_keystore_user = "androiddebugkey"' >> $S
+          echo 'export/android/debug_keystore_pass = "android"' >> $S
           cd ramadan
-          godot -v --export-debug "Android" ../build/SkyShield.apk
-          test -s ../build/SkyShield.apk
+          godot -v --export-debug "Android" ../build/SkyShield.apk > ../build/log.txt 2>&1
+          cat ../build/log.txt
+          if [ ! -s ../build/SkyShield.apk ]; then
+            msg=$( (grep -iE -A1 "error|invalid|required|missing|fail|not found" ../build/log.txt | head -n 20; tail -n 5 ../build/log.txt) | sed 's/%/%25/g' | awk '{printf "%s%%0A",$0}')
+            echo "::error::$msg"
+            exit 1
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: SkyShield-apk
